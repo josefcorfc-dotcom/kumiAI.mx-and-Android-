@@ -1,0 +1,6 @@
+{
+  "name": "Kumi ALEPH-Σ Engine",
+  "description": "Tecno-neural defense engine and real-time node telemetry for MX-SQ-3000 by José Francisco Cantoriano Leyva (CALF8712186T5)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
