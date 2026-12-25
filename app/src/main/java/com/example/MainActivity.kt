@@ -701,7 +701,11 @@ fun MapTelemetryScreen() {
         )
     }
 
-    var isRadarView by remember { mutableStateOf(false) }
+    var isRadarView by remember { mutableStateOf(true) }
+    val hasConfiguredMapsKey = remember {
+        BuildConfig.MAPS_API_KEY.isNotBlank() &&
+            !BuildConfig.MAPS_API_KEY.equals("YOUR_MAPS_API_KEY", ignoreCase = true)
+    }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -723,7 +727,7 @@ fun MapTelemetryScreen() {
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (!isRadarView) {
+        if (!isRadarView && hasConfiguredMapsKey) {
             GoogleMap(
                 modifier = Modifier.fillMaxSize().testTag("google_map_view"),
                 cameraPositionState = cameraPositionState,
@@ -742,11 +746,12 @@ fun MapTelemetryScreen() {
                 )
             }
         } else {
-            // Tecno-Neural Radar Grid View (Offline / No API Key required)
+            // Tecno-Neural Radar Grid View (Default — avoids Maps API authorization failure until enabled in GCP Console)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0D1117)),
+                    .background(Color(0xFF0D1117))
+                    .testTag("radar_telemetry_view"),
                 contentAlignment = Alignment.Center
             ) {
                 val infiniteTransition = rememberInfiniteTransition(label = "radarSpin")
@@ -775,7 +780,7 @@ fun MapTelemetryScreen() {
                     }
 
                     // Draw crosshairs
-                    drawLine(Color(0xFF00E5FF).copy(alpha =.3f), Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+                    drawLine(Color(0xFF00E5FF).copy(alpha = 0.3f), Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
                     drawLine(Color(0xFF00E5FF).copy(alpha = 0.3f), Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx())
 
                     // Draw sweeping radar line
@@ -806,7 +811,11 @@ fun MapTelemetryScreen() {
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Modo de respaldo activo sin restricción de API Key",
+                        text = if (hasConfiguredMapsKey) {
+                            "Modo radar predeterminado · toca el botón superior para probar Google Maps"
+                        } else {
+                            "Modo radar activo · agrega MAPS_API_KEY en Secrets para Google Maps"
+                        },
                         color = Color(0xFF8B949E),
                         fontSize = 11.sp
                     )
@@ -815,19 +824,22 @@ fun MapTelemetryScreen() {
         }
 
         // View Mode Toggle Button
-        FloatingActionButton(
-            onClick = { isRadarView = !isRadarView },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(16.dp),
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ) {
-            Icon(
-                imageVector = if (isRadarView) Icons.Filled.Map else Icons.Filled.Radar,
-                contentDescription = "Toggle Map View"
-            )
+        if (hasConfiguredMapsKey) {
+            FloatingActionButton(
+                onClick = { isRadarView = !isRadarView },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .testTag("map_mode_toggle_button"),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ) {
+                Icon(
+                    imageVector = if (isRadarView) Icons.Filled.Map else Icons.Filled.Radar,
+                    contentDescription = if (isRadarView) "Switch to Google Maps" else "Switch to Radar View"
+                )
+            }
         }
 
         // Floating Telemetry Radar Card & API Key notice
@@ -861,7 +873,7 @@ fun MapTelemetryScreen() {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Nota de Autorización Maps: Use el botón superior derecho para alternar entre Google Maps y el Radar Tecno-Neural nativo.",
+                    text = "Google Maps requiere habilitar 'Maps SDK for Android' en Google Cloud Console para el paquete com.example (SHA-1: D1:9B:88:D6:82:2B:A0:80:2C:83:D6:83:36:01:F1:0B:8B:C8:EB:E4).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                     fontSize = 10.sp

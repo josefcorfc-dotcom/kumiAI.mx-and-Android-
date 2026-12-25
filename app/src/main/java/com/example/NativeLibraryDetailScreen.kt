@@ -102,7 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class NativeDetailPalette(
+internal data class NativeDetailPalette(
     val surface: Color,
     val surfaceLowest: Color,
     val surfaceLow: Color,
@@ -161,11 +161,15 @@ fun NativeLibraryDetailScreen(
     val scope = rememberCoroutineScope()
     val palette = rememberDetailPalette()
 
+    val pilotSpec = remember { PilotArtifactSpec() }
+    var hostProbe by remember { mutableStateOf(LiveHostProbe.capture(pilotSpec.targetFingerprint)) }
+    var lastCheckLabel by remember { mutableStateOf("Not yet run (—)") }
     var libraries by remember { mutableStateOf<List<NativeLibraryReport>>(emptyList()) }
     var selectedName by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var isVerifying by remember { mutableStateOf(false) }
     var showAllSymbols by remember { mutableStateOf(false) }
+    var showAllSpecDescriptors by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -371,13 +375,47 @@ fun NativeLibraryDetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
+                    // Notice separating declared spec metadata from live ELF parsing
+                    item {
+                        TraceNoticeBanner(palette = palette)
+                    }
+
                     // Primary Artifact Card
                     item {
                         ArtifactSummaryCard(report = report, palette = palette)
                     }
 
-                    // Exported Symbols Section
+                    // Live Host Probe Card (real Android runtime Build.* / SystemProperties)
                     item {
+                        LiveHostProbeCard(probe = hostProbe, palette = palette)
+                    }
+
+                    // When inspecting unpackaged libkumi_jni.so, surface Pilot Spec & 14 SPEC_ONLY descriptors
+                    if (!report.isBundled && report.name == NativeLibraryInspector.PILOT_LIBRARY_NAME) {
+                        item {
+                            PilotSpecMetadataSection(
+                                spec = pilotSpec,
+                                lastCheckLabel = lastCheckLabel,
+                                palette = palette,
+                                onCopySha = { label, sha ->
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(label, sha))
+                                    feedbackMessage = "Copied $label to clipboard"
+                                }
+                            )
+                        }
+
+                        item {
+                            SpecSymbolDescriptorsSection(
+                                descriptors = pilotSpec.symbolDescriptors,
+                                expanded = showAllSpecDescriptors,
+                                onToggleExpanded = { showAllSpecDescriptors = !showAllSpecDescriptors },
+                                palette = palette
+                            )
+                        }
+                    } else {
+                        // Live ELF Exported Symbols (.dynsym)
+                        item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -539,6 +577,7 @@ fun NativeLibraryDetailScreen(
                             }
                         }
                     }
+                    } // end else (live bundled ELF sections)
 
                     item { Spacer(modifier = Modifier.height(8.dp)) }
                 }
@@ -576,19 +615,22 @@ fun NativeLibraryDetailScreen(
                                         val refreshed = withContext(Dispatchers.IO) {
                                             NativeLibraryInspector.reinspectLibrary(context, target.name)
                                         }
+                                        val refreshedProbe = LiveHostProbe.capture(pilotSpec.targetFingerprint)
+                                        hostProbe = refreshedProbe
+                                        lastCheckLabel = "${refreshedProbe.probedAt} (${refreshed.scanTimeFormatted})"
                                         libraries = libraries.map {
                                             if (it.name == refreshed.name) refreshed else it
                                         }
                                         isVerifying = false
                                         val msg = if (refreshed.isBundled) {
-                                            "${refreshed.totalExportedSymbols} symbols verified in ${refreshed.scanTimeFormatted}"
+                                            "${refreshed.totalExportedSymbols} live symbols verified in ${refreshed.scanTimeFormatted}"
                                         } else {
-                                            "${refreshed.name} not bundled in current APK"
+                                            "Host probe refreshed · ${refreshed.name} is SPEC_ONLY (not bundled)"
                                         }
                                         feedbackMessage = msg
                                         onLogEvent(
                                             if (refreshed.isBundled) LogSeverity.INFO else LogSeverity.WARNING,
-                                            "[ELF] ${refreshed.name}: $msg"
+                                            "[KUMI TRACE] ${refreshed.name}: $msg"
                                         )
                                     }
                                 },
@@ -637,19 +679,24 @@ fun NativeLibraryDetailScreen(
                             OutlinedButton(
                                 onClick = {
                                     val target = currentReport ?: return@OutlinedButton
-                                    val traceJson = target.toTraceJson()
+                                    val traceText = KumiDiagnosticTraceFormatter.formatTrace(
+                                        spec = pilotSpec,
+                                        probe = hostProbe,
+                                        report = target,
+                                        lastCheckLabel = lastCheckLabel
+                                    )
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/json"
-                                        putExtra(Intent.EXTRA_SUBJECT, "ELF Trace — ${target.name}")
-                                        putExtra(Intent.EXTRA_TEXT, traceJson)
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "KUMI DIAGNOSTIC TRACE — ${target.name}")
+                                        putExtra(Intent.EXTRA_TEXT, traceText)
                                     }
                                     context.startActivity(
-                                        Intent.createChooser(sendIntent, "Export ${target.name} Trace")
+                                        Intent.createChooser(sendIntent, "Export Kumi Diagnostic Trace")
                                     )
-                                    feedbackMessage = "Ready to export ${target.name} ELF trace"
+                                    feedbackMessage = "Ready to export ${target.name} diagnostic trace"
                                     onLogEvent(
                                         LogSeverity.INFO,
-                                        "[ELF] Exported trace for ${target.name} (${target.totalExportedSymbols} symbols)"
+                                        "[KUMI TRACE] Exported trace for ${target.name} (host: ${hostProbe.manufacturerModel})"
                                     )
                                 },
                                 enabled = currentReport != null,

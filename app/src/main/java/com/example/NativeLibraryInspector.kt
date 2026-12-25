@@ -178,32 +178,32 @@ object NativeLibraryInspector {
         // 3. Ensure libkumi_jni.so is visible honestly if not yet bundled in this APK.
         if (!discovered.containsKey(PILOT_LIBRARY_NAME)) {
             val startNs = System.nanoTime()
+            val spec = PilotArtifactSpec()
             val scanMs = (System.nanoTime() - startNs) / 1_000_000.0
             val notBundledReport = NativeLibraryReport(
-                name = PILOT_LIBRARY_NAME,
-                apkName = PILOT_APK_REF,
+                name = spec.soname,
+                apkName = spec.apkVariant,
                 abi = primaryAbi,
                 isBundled = false,
-                statusLabel = "NOT BUNDLED",
-                elfClassLabel = "Unpackaged Target",
-                machineLabel = primaryAbi,
-                summaryDescription = "$PILOT_LIBRARY_NAME is not present in $apkName on this device ($androidLabel). Bundle the compiled ELF binary in jniLibs/$primaryAbi/ to verify live symbols and SHA-256.",
-                sourceLocation = "Expected: lib/$primaryAbi/$PILOT_LIBRARY_NAME",
+                statusLabel = "SPEC ONLY",
+                elfClassLabel = "Pilot Artifact Spec · Not Bundled",
+                machineLabel = "arm64-v8a · NDK 21.3.6528147",
+                summaryDescription = "${spec.soname} is not packaged in $apkName on this device ($androidLabel). Declared pilot metadata and 14 SPEC_ONLY descriptors are shown separately from live ELF .dynsym checks.",
+                sourceLocation = "Expected: lib/$primaryAbi/${spec.soname}",
                 sizeBytes = 0L,
                 totalExportedSymbols = 0,
                 exportedSymbols = emptyList(),
-                sha256Full = "Not available (binary not packaged)",
-                sha256Short = "Unavailable",
-                soname = PILOT_LIBRARY_NAME,
-                dependencies = emptyList(),
-                pageAlignmentLabel = "Pending binary",
+                sha256Full = spec.declaredSpecSha256,
+                sha256Short = spec.referenceDigest,
+                soname = spec.soname,
+                dependencies = spec.dependencies.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                pageAlignmentLabel = spec.alignment,
                 scanTimeMs = scanMs,
                 androidVersionLabel = androidLabel,
                 deviceModel = deviceModel
             )
-            // Put real bundled libraries first so the default landing view shows real ELF data,
-            // while keeping libkumi_jni.so accessible for transparent inspection.
-            return discovered.values.toList() + notBundledReport
+            // Surface Pilot Spec first, followed by real bundled .so libraries for live ELF checks.
+            return listOf(notBundledReport) + discovered.values.toList()
         }
 
         // Put libkumi_jni.so first if it IS actually bundled in this APK.
