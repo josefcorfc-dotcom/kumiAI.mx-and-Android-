@@ -45,24 +45,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
 import com.example.ui.theme.MyApplicationTheme
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
 import com.google.maps.android.compose.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before UI, ViewModels, or Firebase calls.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
@@ -73,10 +71,12 @@ class MainActivity : ComponentActivity() {
 }
 
 sealed class Screen(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    object Dashboard : Screen("dashboard", "Dashboard", Icons.Filled.Dashboard)
-    object MapTelemetry : Screen("map", "Map & Nodes", Icons.Filled.Map)
-    object Cryptography : Screen("crypto", "FIPS 203 & GCP", Icons.Filled.Security)
-    object Terminal : Screen("terminal", "System Logs", Icons.Filled.Terminal)
+    object Dashboard : Screen("dashboard", "Inicio", Icons.Filled.Dashboard)
+    object OppoCi : Screen("oppo_ci", "OPPO CI", Icons.Filled.DeveloperBoard)
+    object MapTelemetry : Screen("map", "Mapa", Icons.Filled.Map)
+    object Cryptography : Screen("crypto", "Cripto", Icons.Filled.Security)
+    object Terminal : Screen("terminal", "Logs", Icons.Filled.Terminal)
+    object NativeLibraryDetail : Screen("native_lib_detail", "Native Lib", Icons.Filled.Memory)
 }
 
 enum class LogSeverity { INFO, WARNING, CRITICAL }
@@ -89,11 +89,12 @@ data class EngineLog(
 )
 
 @Composable
-fun KumiMainApp() {
+fun KumiMainApp(verifyViewModel: GeminiVerifyViewModel = viewModel()) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val items = listOf(
         Screen.Dashboard,
+        Screen.OppoCi,
         Screen.MapTelemetry,
         Screen.Cryptography,
         Screen.Terminal
@@ -190,53 +191,63 @@ fun KumiMainApp() {
         }
     }
 
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showMainChrome = currentRoute != Screen.NativeLibraryDetail.route
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    tonalElevation = 8.dp
-                ) {
-                    val navBackStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = navBackStackEntry?.destination?.route
-
-                    items.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.title) },
-                            label = { Text(screen.title, fontSize = 11.sp) },
-                            selected = currentRoute == screen.route,
-                            onClick = {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
+                if (showMainChrome) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 8.dp
+                    ) {
+                        items.forEach { screen ->
+                            NavigationBarItem(
+                                icon = { Icon(screen.icon, contentDescription = screen.title) },
+                                label = { Text(screen.title, fontSize = 11.sp) },
+                                selected = currentRoute == screen.route,
+                                onClick = {
+                                    if (currentRoute != screen.route) {
+                                        navController.navigate(screen.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
                                         }
-                                        launchSingleTop = true
-                                        restoreState = true
                                     }
-                                }
-                            },
-                            modifier = Modifier.testTag("nav_item_${screen.route}")
-                        )
+                                },
+                                modifier = Modifier.testTag("nav_item_${screen.route}")
+                            )
+                        }
                     }
                 }
             },
             floatingActionButton = {
-                FloatingActionButton(
-                    onClick = { showQuickCommandDialog = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("quick_command_fab")
-                ) {
-                    Icon(Icons.Filled.FlashOn, contentDescription = "Quick Commands")
+                if (showMainChrome) {
+                    FloatingActionButton(
+                        onClick = { showQuickCommandDialog = true },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("quick_command_fab")
+                    ) {
+                        Icon(Icons.Filled.FlashOn, contentDescription = "Quick Commands")
+                    }
                 }
             }
         ) { innerPadding ->
+            val navHostModifier = if (showMainChrome) {
+                Modifier.padding(innerPadding)
+            } else {
+                Modifier
+            }
             NavHost(
                 navController = navController,
                 startDestination = Screen.Dashboard.route,
-                modifier = Modifier.padding(innerPadding)
+                modifier = navHostModifier
             ) {
                 composable(Screen.Dashboard.route) {
                     DashboardScreen(
@@ -249,6 +260,25 @@ fun KumiMainApp() {
                         loadHistory = loadHistory
                     )
                 }
+                composable(Screen.OppoCi.route) {
+                    OppoCiScreen(
+                        viewModel = verifyViewModel,
+                        onLogEvent = { severity, message ->
+                            systemLogs.add(0, EngineLog(timestamp = getTimeStr(), severity = severity, message = message))
+                        },
+                        onOpenNativeLibrary = {
+                            navController.navigate(Screen.NativeLibraryDetail.route)
+                        }
+                    )
+                }
+                composable(Screen.NativeLibraryDetail.route) {
+                    NativeLibraryDetailScreen(
+                        onBack = { navController.popBackStack() },
+                        onLogEvent = { severity, message ->
+                            systemLogs.add(0, EngineLog(timestamp = getTimeStr(), severity = severity, message = message))
+                        }
+                    )
+                }
                 composable(Screen.MapTelemetry.route) {
                     MapTelemetryScreen()
                 }
@@ -256,23 +286,32 @@ fun KumiMainApp() {
                     CryptographyScreen()
                 }
                 composable(Screen.Terminal.route) {
-                    TerminalScreen(logs = systemLogs, onClearLogs = { systemLogs.clear() })
+                    TerminalScreen(
+                        logs = systemLogs,
+                        viewModel = verifyViewModel,
+                        onAddLog = { severity, message ->
+                            systemLogs.add(0, EngineLog(timestamp = getTimeStr(), severity = severity, message = message))
+                        },
+                        onClearLogs = { systemLogs.clear() }
+                    )
                 }
             }
         }
 
-        // Floating Status Indicator Overlay
-        FloatingDefenseIndicator(
-            defenseState = defenseState,
-            anomalyCount = anomalyCount,
-            onToggleState = {
-                defenseState = if (defenseState == "SECURE") "ANOMALY_DETECTED" else "SECURE"
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 8.dp)
-        )
+        // Floating Status Indicator Overlay (hidden on full-screen detail view)
+        if (showMainChrome) {
+            FloatingDefenseIndicator(
+                defenseState = defenseState,
+                anomalyCount = anomalyCount,
+                onToggleState = {
+                    defenseState = if (defenseState == "SECURE") "ANOMALY_DETECTED" else "SECURE"
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+            )
+        }
 
         // Push Notification System Banner Overlay
         AnimatedVisibility(
@@ -332,7 +371,16 @@ fun KumiMainApp() {
                 },
                 onMultimodalAiQuery = {
                     showQuickCommandDialog = false
-                    systemLogs.add(0, EngineLog(timestamp = getTimeStr(), severity = LogSeverity.INFO, message = "Multimodal agent 'antigravity-preview-09-2026' analysis requested."))
+                    navController.navigate(Screen.OppoCi.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                    verifyViewModel.verifyNodeAndSendToGemini(context) { severity, message ->
+                        systemLogs.add(0, EngineLog(timestamp = getTimeStr(), severity = severity, message = message))
+                    }
                 }
             )
         }
@@ -384,9 +432,9 @@ fun QuickCommandDialog(
                     onClick = onMultimodalAiQuery,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Multimodal AI Chart Analysis")
+                    Text("VERIFICAR MX-SQ-3000_G6 + GEMINI", fontSize = 12.sp)
                 }
             }
         },
@@ -653,6 +701,8 @@ fun MapTelemetryScreen() {
         )
     }
 
+    var isRadarView by remember { mutableStateOf(false) }
+
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -673,21 +723,110 @@ fun MapTelemetryScreen() {
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize().testTag("google_map_view"),
-            cameraPositionState = cameraPositionState,
-            properties = MapProperties(isMyLocationEnabled = hasLocationPermission),
-            uiSettings = MapUiSettings(zoomControlsEnabled = true, myLocationButtonEnabled = true)
+        if (!isRadarView) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize().testTag("google_map_view"),
+                cameraPositionState = cameraPositionState,
+                properties = MapProperties(isMyLocationEnabled = hasLocationPermission),
+                uiSettings = MapUiSettings(zoomControlsEnabled = true, myLocationButtonEnabled = true)
+            ) {
+                Marker(
+                    state = MarkerState(position = sanQuintin),
+                    title = "Nodo MX-SQ-3000",
+                    snippet = "San Quintín, BC | Entropía η=0.998"
+                )
+                Marker(
+                    state = MarkerState(position = gcpNode),
+                    title = "GCP Cloud Run Custody Relay",
+                    snippet = "gs://kumi-ghost-alef-g6-000155"
+                )
+            }
+        } else {
+            // Tecno-Neural Radar Grid View (Offline / No API Key required)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0D1117)),
+                contentAlignment = Alignment.Center
+            ) {
+                val infiniteTransition = rememberInfiniteTransition(label = "radarSpin")
+                val radarAngle by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(4000, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "radarAngle"
+                )
+
+                Canvas(modifier = Modifier.size(320.dp)) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = size.width / 2f
+
+                    // Draw concentric radar circles
+                    for (i in 1..4) {
+                        drawCircle(
+                            color = Color(0xFF00E5FF).copy(alpha = 0.2f),
+                            radius = radius * (i / 4f),
+                            center = center,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+
+                    // Draw crosshairs
+                    drawLine(Color(0xFF00E5FF).copy(alpha =.3f), Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+                    drawLine(Color(0xFF00E5FF).copy(alpha = 0.3f), Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx())
+
+                    // Draw sweeping radar line
+                    rotate(radarAngle, center) {
+                        drawLine(
+                            color = Color(0xFF00E5FF).copy(alpha = 0.8f),
+                            start = center,
+                            end = Offset(center.x, 0f),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+
+                    // Draw Node markers on radar
+                    drawCircle(Color(0xFF2ECC71), radius = 8.dp.toPx(), center = Offset(center.x - 50f, center.y - 40f))
+                    drawCircle(Color(0xFF58A6FF), radius = 6.dp.toPx(), center = Offset(center.x + 70f, center.y + 60f))
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "RADAR TECNO-NEURAL NATIVO (MX-SQ-3000)",
+                        color = Color(0xFF00E5FF),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Modo de respaldo activo sin restricción de API Key",
+                        color = Color(0xFF8B949E),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        // View Mode Toggle Button
+        FloatingActionButton(
+            onClick = { isRadarView = !isRadarView },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(16.dp),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
         ) {
-            Marker(
-                state = MarkerState(position = sanQuintin),
-                title = "Nodo MX-SQ-3000",
-                snippet = "San Quintín, BC | Entropía η=0.998"
-            )
-            Marker(
-                state = MarkerState(position = gcpNode),
-                title = "GCP Cloud Run Custody Relay",
-                snippet = "gs://kumi-ghost-alef-g6-000155"
+            Icon(
+                imageVector = if (isRadarView) Icons.Filled.Map else Icons.Filled.Radar,
+                contentDescription = "Toggle Map View"
             )
         }
 
@@ -722,7 +861,7 @@ fun MapTelemetryScreen() {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Nota de Autorización Maps: Asegúrese de habilitar 'Google Maps Android API v2' en Google Cloud Console para el certificado D1:9B:88:D6:82:2B:A0:80:2C:83:D6:83:36:01:F1:0B:8B:C8:EB:E4.",
+                    text = "Nota de Autorización Maps: Use el botón superior derecho para alternar entre Google Maps y el Radar Tecno-Neural nativo.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                     fontSize = 10.sp
@@ -731,6 +870,7 @@ fun MapTelemetryScreen() {
         }
     }
 }
+
 
 
 @Composable
@@ -760,180 +900,3 @@ fun CryptographyScreen() {
     }
 }
 
-@Composable
-fun TerminalScreen(logs: List<EngineLog>, onClearLogs: () -> Unit) {
-    var selectedFilter by remember { mutableStateOf<LogSeverity?>(null) }
-    var aiSummary by remember { mutableStateOf<String?>(null) }
-    var isSummarizing by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-
-    val filteredLogs = remember(logs, selectedFilter) {
-        if (selectedFilter == null) logs else logs.filter { it.severity == selectedFilter }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0D1117))
-            .padding(16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(72.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "System Logs & AI Summarizer",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF00E5FF),
-                fontWeight = FontWeight.Bold
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        isSummarizing = true
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val model = Firebase.ai.generativeModel(modelName = "gemini-3.8-flash")
-                                val logText = logs.take(15).joinToString("\n") { "[${it.severity}] ${it.message}" }
-                                val prompt = "Summarize these system telemetry logs and highlight any security or performance trends:\n$logText"
-                                val response = model.generateContent(prompt)
-                                withContext(Dispatchers.Main) {
-                                    aiSummary = response.text ?: "No summary generated."
-                                    isSummarizing = false
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    aiSummary = "AI Summary error: ${e.localizedMessage}"
-                                    isSummarizing = false
-                                }
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB))
-                ) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isSummarizing) "Analizando..." else "Resumir con AI")
-                }
-                Button(
-                    onClick = onClearLogs,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2937))
-                ) {
-                    Text("Limpiar", color = Color.White)
-                }
-            }
-        }
-
-        if (aiSummary != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color(0xFF1F2937),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("Gemini AI Executive Log Summary:", fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF), fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(aiSummary ?: "", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-                selected = selectedFilter == null,
-                onClick = { selectedFilter = null },
-                label = { Text("All", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = selectedFilter == LogSeverity.INFO,
-                onClick = { selectedFilter = LogSeverity.INFO },
-                label = { Text("Info", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = selectedFilter == LogSeverity.WARNING,
-                onClick = { selectedFilter = LogSeverity.WARNING },
-                label = { Text("Warn", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = selectedFilter == LogSeverity.CRITICAL,
-                onClick = { selectedFilter = LogSeverity.CRITICAL },
-                label = { Text("Crit", fontSize = 11.sp) }
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .border(1.dp, Color(0xFF30363D), RoundedCornerShape(8.dp))
-                .background(Color(0xFF161B22))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredLogs) { log ->
-                val severityColor = when (log.severity) {
-                    LogSeverity.INFO -> Color(0xFF58A6FF)
-                    LogSeverity.WARNING -> Color(0xFFD29922)
-                    LogSeverity.CRITICAL -> Color(0xFFFF7B72)
-                }
-
-                val severityBg = when (log.severity) {
-                    LogSeverity.INFO -> Color(0xFF1F6FEB).copy(alpha = 0.15f)
-                    LogSeverity.WARNING -> Color(0xFF9E6A03).copy(alpha = 0.2f)
-                    LogSeverity.CRITICAL -> Color(0xFFDA3633).copy(alpha = 0.2f)
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = severityBg,
-                    modifier = Modifier.fillMaxWidth().border(0.5.dp, severityColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(severityColor)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "[${log.severity.name}]",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = severityColor
-                                )
-                                Text(
-                                    text = log.timestamp,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF8B949E)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = log.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = Color(0xFFC9D1D9)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
